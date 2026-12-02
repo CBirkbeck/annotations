@@ -1,0 +1,12 @@
+{
+ "spec": "ltb-bridge-rebuild/1",
+ "namespace": "TrustAnnotations.Test.Bridge.Up",
+ "uses": ["TrustAnnotations.Test.Bridge.From0"],
+ "from": {"library": "TrustAnnotations", "commit": "0", "toolchain": "test"},
+ "goals": [
+  {"name": "TrustAnnotations.Test.Bridge.quad", "oldHash": "1111111111111111"},
+  {"name": "TrustAnnotations.Test.Bridge.double_pos", "oldHash": "2222222222222222"},
+  {"name": "TrustAnnotations.Test.Bridge.posDouble", "oldHash": "3333333333333333"},
+  {"name": "TrustAnnotations.Test.Bridge.triple", "oldHash": "4444444444444444"}
+ ]
+}

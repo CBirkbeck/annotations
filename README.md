@@ -103,6 +103,21 @@ compares that hash with the `OLD` copy's in the dataset: equal hashes mean the c
 version. `@[bridge]` and `@[bridge_refuted]` check that the theorem's type is the goal, or its
 negation.
 
+`bridge_rebuild "file.json"` states goals for declarations written the same in both versions but
+resting on rewritten ones (a review's subject, stale underneath). Their old versions need no old
+source: each is its current term with every changed constant replaced by its old copy, from the
+namespaces the file `uses` (filled by `bridge_import`) or rebuilt the same way in between, as
+`<ns>.OLD.c`. The file gives each goal's old meaning hash (a record's), and the hash check is the same.
+A theorem's goal equates its two statements; once a bridge proves it, `bridge_complete <ns>` adds its
+old copy, proved from the bridge and the current theorem, and `bridge_rebuild` run again rebuilds what
+rests on it.
+
+```json
+{"spec": "ltb-bridge-rebuild/1", "namespace": "LMLBridges.From125467c",
+ "uses": ["MathlibBridges.Fromfc4f59e"], "from": {"library": "…", "commit": "…", "toolchain": "…"},
+ "goals": [{"name": "ProbabilityTheory.IsEVar", "oldHash": "a6391fe4d4adb66d"}]}
+```
+
 ## Payloads
 
 The payloads are the format: the extractor exports them as they are, in the `entries` of the facet

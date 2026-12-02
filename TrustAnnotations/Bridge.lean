@@ -22,6 +22,16 @@ version.
   `(statement of OLD.c) = (statement of c)` for a theorem. The goal carries a `bridge_goal`
   annotation with the old version's meaning hash, which a tool compares with the `OLD` copy's: equal
   hashes mean the copy is the old version itself.
+* `bridge_rebuild "file.json"` handles the declarations above: those written the same in both
+  versions (a review's subject, stale underneath) whose meaning moved because something they rest
+  on was rewritten. Their old version is their current one with each changed constant replaced by
+  its old copy: the copies `bridge_import` made in the namespaces the file `uses`, and those it makes
+  itself, as `<ns>.OLD.c`, for every definition in between. No old source or toolchain is needed,
+  and the hash check is the same: the copy is the old version when its meaning hash is the one the
+  file gives (a record's). A definition is rebuilt with its value substituted; a theorem inside a
+  definition, with its proof substituted, when that still checks. A theorem the file asks a goal for
+  is not rebuilt: its goal equates the two statements, and once a bridge proves it, `bridge_complete`
+  adds its old copy, proved from the bridge and the current theorem.
 * `@[bridge]` marks a theorem whose type is a goal, `@[bridge_refuted]` one whose type is its
   negation. Both check this when applied, so a theorem cannot claim to settle a goal it does not
   state.
@@ -37,6 +47,11 @@ syntax (name := bridge_refuted) (priority := high) &"bridge_refuted" : attr
 `trust-extract bridge-export`, and adds a goal for each declaration it marks. The path is
 relative to the directory Lean runs in, the package's root under Lake. -/
 syntax (name := bridgeImport) "bridge_import " str : command
+/-- `bridge_rebuild "file.json"`: rebuilds, by substitution, the old versions of declarations that
+read the same in both versions but rest on rewritten ones, and adds a goal for each. -/
+syntax (name := bridgeRebuild) "bridge_rebuild " str : command
+/-- `bridge_complete NS`: adds the old copy of each theorem whose goal in `NS` is proved. -/
+syntax (name := bridgeComplete) "bridge_complete " ident : command
 
 namespace TrustAnnotations.Bridge
 
@@ -196,6 +211,230 @@ meta def elabBridgeImport : CommandElab := fun stx => do
     liftCoreM <| addEntry { attr := `bridge_goal, decl := gname, payload := payload.compress } gname
 
 attribute [command_elab bridgeImport] elabBridgeImport
+
+/-! ## Rebuilding by substitution -/
+
+/-- The constants `e` refers to, and the structures its projections name. -/
+meta def refsOf (e : Expr) : NameSet := Id.run do
+  let mut s : NameSet := e.foldConsts {} fun n s => s.insert n
+  let mut todo := #[e]
+  let mut seen : Std.HashSet Expr := {}
+  while !todo.isEmpty do
+    let x := todo.back!
+    todo := todo.pop
+    if seen.contains x then continue
+    seen := seen.insert x
+    match x with
+    | .proj st _ b => s := s.insert st; todo := todo.push b
+    | .app f a => todo := todo.push f |>.push a
+    | .lam _ t b _ | .forallE _ t b _ => todo := todo.push t |>.push b
+    | .letE _ t v b _ => todo := todo.push t |>.push v |>.push b
+    | .mdata _ b => todo := todo.push b
+    | _ => pure ()
+  return s
+
+meta def union (a b : NameSet) : NameSet := b.foldl (·.insert ·) a
+
+/-- What a constant's meaning rests on: a definition's type and value, a theorem's statement, an
+inductive type's type and constructors. With `proofs`, a theorem's proof too: what rebuilding it
+needs. -/
+meta def depsOf (env : Environment) (c : Name) (proofs := false) : Array Name :=
+  let refs : NameSet := match env.find? c with
+    | some (.defnInfo v) => union (refsOf v.type) (refsOf v.value)
+    | some (.thmInfo v) => if proofs then union (refsOf v.type) (refsOf v.value) else refsOf v.type
+    | some (.opaqueInfo v) => union (refsOf v.type) (refsOf v.value)
+    | some (.inductInfo v) => v.ctors.foldl (init := refsOf v.type) fun s k =>
+        match env.find? k with
+        | some i => union s (refsOf i.type)
+        | none => s
+    | some (.ctorInfo v) => (refsOf v.type).insert v.induct
+    | some (.recInfo v) => (refsOf v.type).insert v.getMajorInduct
+    | some i => refsOf i.type
+    | none => {}
+  refs.toArray.filter (· != c)
+
+/-- Which constants are **affected**: one with an old copy already (`used`), or resting on an affected
+one. Computed depth first, without recursion, and kept: `Affected.run` extends it to more constants. -/
+structure Affected where
+  aff : NameMap Bool := {}
+  expanded : NameSet := {}
+
+meta def Affected.run (env : Environment) (used : NameMap Name) (a : Affected) (roots : Array Name) :
+    Affected := Id.run do
+  let mut a := a
+  let mut deps : NameMap (Array Name) := {}
+  let mut stack : Array (Name × Bool) := roots.map (·, false)
+  while !stack.isEmpty do
+    let (n, finish) := stack.back!
+    stack := stack.pop
+    if a.aff.contains n then continue
+    if used.contains n then
+      a := { a with aff := a.aff.insert n true }
+    else if finish then
+      -- a constant met again on its own path (recursion) counts as unaffected there
+      let ds := deps.getD n #[]
+      a := { a with aff := a.aff.insert n (ds.any fun d => a.aff.getD d false) }
+    else if !a.expanded.contains n then
+      let ds := depsOf env n
+      deps := deps.insert n ds
+      a := { a with expanded := a.expanded.insert n }
+      stack := stack.push (n, true)
+      for d in ds do
+        if !a.aff.contains d && !a.expanded.contains d then stack := stack.push (d, false)
+  return a
+
+meta def Affected.is (a : Affected) (n : Name) : Bool := a.aff.getD n false
+
+/-- `e` with each constant of `m` replaced by its image. -/
+meta def substConsts (m : NameMap Name) (e : Expr) : Expr :=
+  e.replace fun
+    | .const n ls => (m.get? n).map (Expr.const · ls)
+    | _ => none
+
+/-- The old copies of a namespace `bridge_import` filled: `c ↦ ns.OLD.c`. -/
+meta def oldCopies (env : Environment) (ns : Name) : NameMap Name :=
+  let pre := ns ++ `OLD
+  env.constants.fold (init := {}) fun m n _ =>
+    if pre.isPrefixOf n && n != pre then m.insert (n.replacePrefix pre .anonymous) n else m
+
+meta def addDeclSync (d : Declaration) : CoreM Unit :=
+  withOptions (fun o => o.setBool `Elab.async false) (addDecl d)
+
+meta def elabBridgeRebuild : CommandElab := fun stx => do
+  let path := stx[1].isStrLit?.getD ""
+  let j ← match Json.parse (← IO.FS.readFile path) with
+    | .ok j => pure j
+    | .error e => throwError "{path}: {e}"
+  let read : Except String (Name × Array Name × Array (Name × String)) := do
+    let ns := (← j.getObjValAs? String "namespace").toName
+    let uses := (← j.getObjValAs? (Array String) "uses").map String.toName
+    let goals ← (← j.getObjValAs? (Array Json) "goals").mapM fun g => do
+      return ((← g.getObjValAs? String "name").toName, ← g.getObjValAs? String "oldHash")
+    return (ns, uses, goals)
+  let (ns, uses, goals) ← match read with
+    | .ok r => pure r
+    | .error e => throwError "{path}: {e}"
+  let fromJ := j.getObjValD "from"
+  let env ← getEnv
+  if uses.all fun u => (oldCopies env u).isEmpty then throwError "{path}: no old copies in {uses}"
+  -- the old copies there are: in the namespaces used, and those an earlier run made in this one
+  let used : NameMap Name := (uses.push ns).foldl (init := {}) fun m u =>
+    (oldCopies env u).foldl (init := m) fun m c o => m.insert c o
+  for (g, _) in goals do
+    unless env.contains g do throwError "{path}: unknown declaration {g}"
+  let mut a := Affected.run env used {} (goals.map (·.1))
+  -- what to rebuild, in dependency order: the affected constants the goals rest on (a theorem's
+  -- proof included, when it is rebuilt), but the goals' theorems themselves
+  let isThm (n : Name) : Bool := (env.find? n).any (· matches .thmInfo _)
+  let goalNames : NameSet := goals.foldl (·.insert ·.1) {}
+  let mut order : Array Name := #[]
+  let mut visited : NameSet := {}
+  let mut stack : Array (Name × Bool) := goals.filterMap fun (g, _) =>
+    if a.is g && !used.contains g then some (g, false) else none
+  while !stack.isEmpty do
+    let (n, finish) := stack.back!
+    stack := stack.pop
+    if finish then order := order.push n; continue
+    if visited.contains n then continue
+    visited := visited.insert n
+    stack := stack.push (n, true)
+    let proofs := !(goalNames.contains n && isThm n)
+    let ds := depsOf env n proofs
+    a := a.run env used ds
+    for d in ds do
+      if a.is d && !used.contains d && !visited.contains d then stack := stack.push (d, false)
+  -- rebuild: each constant once its affected dependencies have copies
+  let mut copy : NameMap Name := used
+  let mut failed : NameMap String := {}
+  for n in order do
+    if goalNames.contains n && isThm n then
+      failed := failed.insert n "a theorem with a goal: its old copy comes from its bridge, by bridge_complete"
+      continue
+    let proofs := isThm n
+    let missing := (depsOf env n proofs).filter fun d => a.is d && !copy.contains d
+    if let some d := missing[0]? then
+      let why := failed.getD d "it cannot be rebuilt"
+      failed := failed.insert n s!"rests on {d}, which has no old copy ({why})"
+      continue
+    let o := ns ++ `OLD ++ n
+    let decl? : Except String Declaration := match env.find? n with
+      | some (.defnInfo v) => .ok (.defnDecl (mkDefinitionValEx o v.levelParams (substConsts copy v.type)
+          (substConsts copy v.value) v.hints v.safety [o]))
+      | some (.thmInfo v) =>
+        .ok (.thmDecl ⟨⟨o, v.levelParams, substConsts copy v.type⟩, substConsts copy v.value, [o]⟩)
+      | some (.inductInfo _) => .error "a changed inductive type cannot be rebuilt"
+      | some _ => .error "a changed constant of this kind cannot be rebuilt"
+      | none => .error "unknown"
+    match decl? with
+    | .error e => failed := failed.insert n e
+    | .ok d =>
+      try
+        liftCoreM (addDeclSync d)
+        copy := copy.insert n o
+      catch e =>
+        failed := failed.insert n s!"its old version does not check: {(← e.toMessageData.toString).take 200}"
+  -- the goals
+  for (g, oldHash) in goals do
+    let some info := (← getEnv).find? g | continue
+    unless a.is g do
+      logWarning m!"no goal for {g}: nothing it rests on has an old copy here"; continue
+    let gname := ns ++ `goal ++ g
+    if (← getEnv).contains gname then continue
+    let us := info.levelParams.map Level.param
+    let value? : Option Expr ← match info with
+      | .thmInfo v =>
+        let missing := (refsOf v.type).toArray.filter fun d => a.is d && !copy.contains d
+        if let some d := missing[0]? then
+          let why := failed.getD d "it cannot be rebuilt"
+          logWarning m!"no goal for {g}: its statement rests on {d}, which has no old copy ({why})"
+          pure none
+        else liftTermElabM do pure (some (← mkEq (substConsts copy v.type) v.type))
+      | _ =>
+        match copy.get? g with
+        | none =>
+          let why := failed.getD g "it has no old copy"
+          logWarning m!"no goal for {g}: {why}"
+          pure none
+        | some o => liftTermElabM <| forallTelescope info.type fun xs _ => do
+            let e ← mkForallFVars xs (← mkEq (mkAppN (.const o us) xs) (mkAppN (.const g us) xs))
+            check e
+            return some e
+    let some value := value? | continue
+    liftCoreM <| addDeclSync (.defnDecl (mkDefinitionValEx gname info.levelParams (.sort 0) value
+      ReducibilityHints.abbrev .safe [gname]))
+    let payload := Json.mkObj [("old", toString (ns ++ `OLD ++ g)), ("of", toString g),
+      ("oldHash", oldHash), ("relation", "eq"), ("from", fromJ)]
+    liftCoreM <| addEntry { attr := `bridge_goal, decl := gname, payload := payload.compress } gname
+  let rebuilt := order.filter fun n => copy.contains n && !used.contains n
+  let blocked := order.filter fun n => failed.contains n && !(goalNames.contains n && isThm n)
+  logInfo m!"rebuilt {rebuilt.size} old versions, {blocked.size} could not be"
+
+attribute [command_elab bridgeRebuild] elabBridgeRebuild
+
+meta def elabBridgeComplete : CommandElab := fun stx => do
+  let ns := stx[1].getId
+  let env ← getEnv
+  let es := entries env
+  let mut added := 0
+  for e in es.filter fun e => e.attr == `bridge_goal && (ns ++ `goal).isPrefixOf e.decl do
+    let some p := (Json.parse e.payload).toOption | continue
+    let some old := (p.getObjValAs? String "old").toOption | continue
+    let some of := (p.getObjValAs? String "of").toOption | continue
+    let (old, of) := (old.toName, of.toName)
+    if (← getEnv).contains old then continue
+    let some (.thmInfo t) := env.find? of | continue
+    let some b := es.find? fun b => b.attr == `bridge &&
+      ((Json.parse b.payload).toOption.bind fun q => (q.getObjValAs? String "goal").toOption) == some e.decl.toString
+      | continue
+    let some (.defnInfo g) := env.find? e.decl | continue
+    let some (_, lhs, rhs) := g.value.eq? | continue
+    let us := t.levelParams.map Level.param
+    let value := mkApp4 (.const ``Eq.mpr [.zero]) lhs rhs (.const b.decl us) (.const of us)
+    liftCoreM <| addDeclSync (.thmDecl ⟨⟨old, t.levelParams, lhs⟩, value, [old]⟩)
+    added := added + 1
+  logInfo m!"added {added} old theorems"
+
+attribute [command_elab bridgeComplete] elabBridgeComplete
 
 /-! ## `@[bridge]` and `@[bridge_refuted]` -/
 
