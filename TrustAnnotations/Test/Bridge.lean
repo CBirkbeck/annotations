@@ -70,12 +70,17 @@ def posDouble (n : Nat) (h : 0 < n) : {m : Nat // 0 < m} := ⟨double n, double_
 
 def triple (n : Nat) : Nat := 3 * n
 
+/-- An inductive type above `double`: its old copy is an inductive type too, with its constructor's
+type substituted. -/
+structure DoubleBig (n : Nat) : Prop where
+  big : 10 ≤ double n
+
 /--
 warning: no goal for TrustAnnotations.Test.Bridge.posDouble: rests on TrustAnnotations.Test.Bridge.double_pos, which has no old copy (a theorem with a goal: its old copy comes from its bridge, by bridge_complete)
 ---
 warning: no goal for TrustAnnotations.Test.Bridge.triple: nothing it rests on has an old copy here
 ---
-info: rebuilt 1 old versions, 1 could not be
+info: rebuilt 2 old versions, 1 could not be
 -/
 #guard_msgs in
 bridge_rebuild "TrustAnnotations/Test/bridge-rebuild.json"
@@ -102,6 +107,16 @@ equation before `simp` uses it. -/
   have h := double_bridge
   unfold _root_.TrustAnnotations.Test.Bridge.From0.goal.TrustAnnotations.Test.Bridge.double at h
   simp only [h]
+
+/-- A goal on a `Prop` structure: each way, take it apart, rewrite with the lower bridges, put it
+together. -/
+@[bridge] theorem Up.bridge.DoubleBig :
+    _root_.TrustAnnotations.Test.Bridge.Up.goal.TrustAnnotations.Test.Bridge.DoubleBig := by
+  intro n
+  have h := double_bridge
+  unfold _root_.TrustAnnotations.Test.Bridge.From0.goal.TrustAnnotations.Test.Bridge.double at h
+  apply propext
+  constructor <;> intro hb <;> cases hb <;> constructor <;> simp only [h] at * <;> assumption
 
 /-- info: added 1 old theorems -/
 #guard_msgs in

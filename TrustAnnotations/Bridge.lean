@@ -28,8 +28,9 @@ version.
   its old copy: the copies `bridge_import` made in the namespaces the file `uses`, and those it makes
   itself, as `<ns>.OLD.c`, for every definition in between. No old source or toolchain is needed,
   and the hash check is the same: the copy is the old version when its meaning hash is the one the
-  file gives (a record's). A definition is rebuilt with its value substituted; a theorem inside a
-  definition, with its proof substituted, when that still checks. A theorem the file asks a goal for
+  file gives (a record's). A definition is rebuilt with its value substituted; an inductive type
+  (neither mutual nor nested), with its constructors' types; a theorem inside a definition, with its
+  proof substituted, when that still checks. A theorem the file asks a goal for
   is not rebuilt: its goal equates the two statements, and once a bridge proves it, `bridge_complete`
   adds its old copy, proved from the bridge and the current theorem.
 * `@[bridge]` marks a theorem whose type is a goal, `@[bridge_refuted]` one whose type is its
@@ -357,12 +358,33 @@ meta def elabBridgeRebuild : CommandElab := fun stx => do
       failed := failed.insert n s!"rests on {d}, which has no old copy ({why})"
       continue
     let o := ns ++ `OLD ++ n
+    -- a constructor or recursor comes with its inductive type
+    let ind? : Option Name := match env.find? n with
+      | some (.ctorInfo c) => some c.induct
+      | some (.recInfo r) => some r.getMajorInduct
+      | _ => none
+    if let some ind := ind? then
+      if let some oi := copy.get? ind then
+        copy := copy.insert n (oi ++ n.replacePrefix ind .anonymous)
+      else
+        let why := failed.getD ind "it cannot be rebuilt"
+        failed := failed.insert n s!"comes with {ind}, which has no old copy ({why})"
+      continue
     let decl? : Except String Declaration := match env.find? n with
       | some (.defnInfo v) => .ok (.defnDecl (mkDefinitionValEx o v.levelParams (substConsts copy v.type)
           (substConsts copy v.value) v.hints v.safety [o]))
       | some (.thmInfo v) =>
         .ok (.thmDecl ⟨⟨o, v.levelParams, substConsts copy v.type⟩, substConsts copy v.value, [o]⟩)
-      | some (.inductInfo _) => .error "a changed inductive type cannot be rebuilt"
+      | some (.inductInfo v) =>
+        if v.all.length != 1 || v.numNested != 0 then
+          .error "a changed mutual or nested inductive type cannot be rebuilt"
+        else
+          -- its constructors' types refer to the type itself: to the copy, in the copy
+          let self := copy.insert n o
+          let ctors := v.ctors.filterMap fun k => match env.find? k with
+            | some (.ctorInfo c) => some { name := o ++ k.replacePrefix n .anonymous, type := substConsts self c.type }
+            | _ => none
+          .ok (.inductDecl v.levelParams v.numParams [{ name := o, type := substConsts copy v.type, ctors }] v.isUnsafe)
       | some _ => .error "a changed constant of this kind cannot be rebuilt"
       | none => .error "unknown"
     match decl? with
@@ -370,6 +392,9 @@ meta def elabBridgeRebuild : CommandElab := fun stx => do
     | .ok d =>
       try
         liftCoreM (addDeclSync d)
+        if d matches .inductDecl .. then
+          -- what tactics such as `cases` need, as the elaborator adds for a declared type
+          liftTermElabM do mkCasesOn o; mkRecOn o
         copy := copy.insert n o
       catch e =>
         failed := failed.insert n s!"its old version does not check: {(← e.toMessageData.toString).take 200}"

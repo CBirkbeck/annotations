@@ -107,7 +107,8 @@ negation.
 resting on rewritten ones (a review's subject, stale underneath). Their old versions need no old
 source: each is its current term with every changed constant replaced by its old copy, from the
 namespaces the file `uses` (filled by `bridge_import`) or rebuilt the same way in between, as
-`<ns>.OLD.c`. The file gives each goal's old meaning hash (a record's), and the hash check is the same.
+`<ns>.OLD.c`; an inductive type is rebuilt with its constructors' types substituted (not a mutual or
+nested one). The file gives each goal's old meaning hash (a record's), and the hash check is the same.
 A theorem's goal equates its two statements; once a bridge proves it, `bridge_complete <ns>` adds its
 old copy, proved from the bridge and the current theorem, and `bridge_rebuild` run again rebuilds what
 rests on it.
