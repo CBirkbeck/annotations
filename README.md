@@ -25,6 +25,8 @@ extractor links this package once and exports each attribute as a dataset facet.
 | `@[characterization property d "why"]` | a predicate `P` | `d` is *the* object with property `P`, up to a relation, with `@[characterization existence]` (`d` satisfies `P`) and `@[characterization uniqueness]` (`P` determines its subject) on the theorems. For a property worth a name of its own |
 | `@[up_to R "note"]` | a definition | what the definition is determined up to: a relation on its result type, with its arguments in scope (`@[up_to (· =ᵐ[μ] ·)]`). A statement that tells related values apart is about the representative chosen |
 | `@[domain (proposition) "note"]` | a definition | where the definition is meant to apply: a proposition about its arguments (`@[domain (0 ≤ p ∧ 0 < q)]`), or a function of its explicit arguments (`@[domain (fun n => 0 < n)]`). Outside it, the value is a junk value or a convention |
+| `@[bridge]` | a theorem | it proves a bridge goal: the old version of a rewritten declaration equals the new one (below) |
+| `@[bridge_refuted]` | a theorem | it proves the negation of a bridge goal: the old version differs from the new one |
 
 `claim`, `example_of` and `nonexample_of` check that they are on a proposition, and apply once;
 `example_of` and `nonexample_of` check that `d` is a definition and warn when the statement does not
@@ -90,6 +92,17 @@ rev = "main"
 A file using the module system writes `meta import TrustAnnotations` (attributes apply at compile
 time); another writes `import TrustAnnotations`.
 
+### Bridges
+
+`bridge_import "cone.json"` rebuilds the old versions of a *cone*, the constants a set of old
+declarations needs from where two versions differ, written by `trust-extract bridge-export` on the
+old version. Each is added through the kernel as `<ns>.OLD.c`; each declaration the cone marks gets a
+goal `<ns>.goal.c : Prop`, `∀ args, OLD.c args = c args` for a definition and the equality of the two
+statements for a theorem, recorded as a `bridge_goal` annotation with the old meaning hash. A tool
+compares that hash with the `OLD` copy's in the dataset: equal hashes mean the copy is the old
+version. `@[bridge]` and `@[bridge_refuted]` check that the theorem's type is the goal, or its
+negation.
+
 ## Payloads
 
 The payloads are the format: the extractor exports them as they are, in the `entries` of the facet
@@ -103,6 +116,8 @@ The payloads are the format: the extractor exports them as they are, in the `ent
 | `characterization` | `role` (`property`, `existence`, `uniqueness` or `theorem`), `property` (the predicate, or for `theorem` the theorem itself), `target` (the definition), `relation` (the uniqueness theorem's conclusion as written), `relationHead` (its head constant), `comment`. For `theorem`, also `form` (`iff` or `uniqueness`), `candidate`, `conditions` (each `{text, proved, by, assuming}`), `context` (every other assumption, as written), `variables`, `specialized` (arguments of the definition it fixes) and `complete` |
 | `domain` | `{predicate, statement, note, source}`: the hidden predicate, the domain as written, the note, and `author` or `catalogue` |
 | `up_to` | `{relation, statement, relationHead, note, source}`: the hidden relation, the relation applied to two variables, its head constant, the note, and `author` or `catalogue` |
+| `bridge_goal` | `{old, of, oldHash, relation, from}`: the old copy, the declaration, the old version's meaning hash, `eq`, and the old version (`library`, `commit`, `toolchain`). On the goal, written by `bridge_import` |
+| `bridge`, `bridge_refuted` | `{goal}` |
 
 **Versions of a payload.** A payload may carry `version`, the version of that attribute's payload;
 without it, it is version 1. Within a version a payload only gains keys; a key whose meaning changes,
