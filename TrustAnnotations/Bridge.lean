@@ -45,8 +45,9 @@ open Lean Elab Command Meta
 syntax (name := bridge) (priority := high) &"bridge" : attr
 syntax (name := bridge_refuted) (priority := high) &"bridge_refuted" : attr
 /-- `bridge_import "file.json"`: rebuilds the old versions of a cone exported by
-`trust-extract bridge-export`, and adds a goal for each declaration it marks. The path is
-relative to the directory Lean runs in, the package's root under Lake. -/
+`trust-extract bridge-export`, and adds a goal for each declaration it marks. The path is relative to
+the root of the module's package (where its lakefile is), so that the module builds as a dependency
+too. -/
 syntax (name := bridgeImport) "bridge_import " str : command
 /-- `bridge_rebuild "file.json"`: rebuilds, by substitution, the old versions of declarations that
 read the same in both versions but rest on rewritten ones, and adds a goal for each. -/
@@ -160,8 +161,20 @@ meta def goalValue (old : Name → Name) (c : Const) : MetaM Expr := do
       check g
       return g
 
+/-- A path relative to the root of the current module's package: the source file's directory, up one
+directory per component of the module's name. Lake elaborates a dependency's modules from the root
+of the workspace, not of the dependency. Falls back to the path as given (relative to where Lean runs). -/
+meta def packagePath (p : String) : CommandElabM System.FilePath := do
+  let fp : System.FilePath := p
+  if fp.isAbsolute then return fp
+  let mut root : System.FilePath := ← getFileName
+  for _ in [0:(← getMainModule).components.length] do
+    root := root.parent.getD "."
+  let here := root / fp
+  return if ← here.pathExists then here else fp
+
 meta def elabBridgeImport : CommandElab := fun stx => do
-  let path := stx[1].isStrLit?.getD ""
+  let path ← packagePath (stx[1].isStrLit?.getD "")
   let j ← match Json.parse (← IO.FS.readFile path) with
     | .ok j => pure j
     | .error e => throwError "{path}: {e}"
@@ -305,7 +318,7 @@ meta def addDeclSync (d : Declaration) : CoreM Unit :=
   withOptions (fun o => o.setBool `Elab.async false) (addDecl d)
 
 meta def elabBridgeRebuild : CommandElab := fun stx => do
-  let path := stx[1].isStrLit?.getD ""
+  let path ← packagePath (stx[1].isStrLit?.getD "")
   let j ← match Json.parse (← IO.FS.readFile path) with
     | .ok j => pure j
     | .error e => throwError "{path}: {e}"
