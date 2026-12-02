@@ -111,7 +111,10 @@ namespaces the file `uses` (filled by `bridge_import`) or rebuilt the same way i
 nested one). The file gives each goal's old meaning hash (a record's), and the hash check is the same.
 A theorem's goal equates its two statements; once a bridge proves it, `bridge_complete <ns>` adds its
 old copy, proved from the bridge and the current theorem, and `bridge_rebuild` run again rebuilds what
-rests on it.
+rests on it. Each definition and type rebuilt in between gets a helper goal (`helper`, no old hash,
+and its `order`, lowest first), from which the file's goals are proved. `bridge_equations <ns> using
+<U>…` turns each bridge of a goal in those namespaces into the equation it proves, `<ns>.eq.c`, for
+`simp` and `rw`.
 
 ```json
 {"spec": "ltb-bridge-rebuild/1", "namespace": "LMLBridges.From125467c",

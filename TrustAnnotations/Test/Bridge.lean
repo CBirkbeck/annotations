@@ -70,6 +70,11 @@ def posDouble (n : Nat) (h : 0 < n) : {m : Nat // 0 < m} := ⟨double n, double_
 
 def triple (n : Nat) : Nat := 3 * n
 
+/-- `useDS` rests on `doubleSucc`, which no record names: `doubleSucc` gets a helper goal, proved first. -/
+def doubleSucc (n : Nat) : Nat := double n + 1
+
+def useDS (n : Nat) : Nat := doubleSucc n * 2
+
 /-- An inductive type above `double`: its old copy is an inductive type too, with its constructor's
 type substituted. -/
 structure DoubleBig (n : Nat) : Prop where
@@ -80,10 +85,21 @@ warning: no goal for TrustAnnotations.Test.Bridge.posDouble: rests on TrustAnnot
 ---
 warning: no goal for TrustAnnotations.Test.Bridge.triple: nothing it rests on has an old copy here
 ---
-info: rebuilt 2 old versions, 1 could not be
+info: rebuilt 4 old versions, 1 could not be
 -/
 #guard_msgs in
 bridge_rebuild "TrustAnnotations/Test/bridge-rebuild.json"
+
+/-- info: [("TrustAnnotations.Test.Bridge.doubleSucc", true), ("TrustAnnotations.Test.Bridge.useDS", false)] -/
+#guard_msgs in
+#eval show MetaM _ from do
+  let es := (entries (← getEnv)).filter fun e => e.attr == `bridge_goal &&
+    (`TrustAnnotations.Test.Bridge.Up.goal).isPrefixOf e.decl
+  let rows := es.filterMap fun e => (Json.parse e.payload).toOption.bind fun p =>
+    match p.getObjValAs? String "of", p.getObjValAs? Bool "helper" with
+    | .ok of, .ok h => if of.endsWith "DS" || of.endsWith "Succ" then some (of, h) else none
+    | _, _ => none
+  return rows.toList
 
 /--
 info: def TrustAnnotations.Test.Bridge.Up.OLD.TrustAnnotations.Test.Bridge.quad : Nat → Nat :=
@@ -117,6 +133,29 @@ together. -/
   unfold _root_.TrustAnnotations.Test.Bridge.From0.goal.TrustAnnotations.Test.Bridge.double at h
   apply propext
   constructor <;> intro hb <;> cases hb <;> constructor <;> simp only [h] at * <;> assumption
+
+/-- info: added 4 equations -/
+#guard_msgs in
+bridge_equations TrustAnnotations.Test.Bridge.Up using TrustAnnotations.Test.Bridge.From0
+
+/-- With the bridges as equations, `simp` rewrites with them; the helper goal comes first. -/
+@[bridge] theorem Up.bridge.doubleSucc :
+    _root_.TrustAnnotations.Test.Bridge.Up.goal.TrustAnnotations.Test.Bridge.doubleSucc := by
+  intro n
+  unfold _root_.TrustAnnotations.Test.Bridge.Up.OLD.TrustAnnotations.Test.Bridge.doubleSucc
+    _root_.TrustAnnotations.Test.Bridge.doubleSucc
+  simp only [Up.eq.TrustAnnotations.Test.Bridge.double]
+
+/-- info: added 1 equations -/
+#guard_msgs in
+bridge_equations TrustAnnotations.Test.Bridge.Up using TrustAnnotations.Test.Bridge.From0
+
+@[bridge] theorem Up.bridge.useDS :
+    _root_.TrustAnnotations.Test.Bridge.Up.goal.TrustAnnotations.Test.Bridge.useDS := by
+  intro n
+  unfold _root_.TrustAnnotations.Test.Bridge.Up.OLD.TrustAnnotations.Test.Bridge.useDS
+    _root_.TrustAnnotations.Test.Bridge.useDS
+  simp only [Up.eq.TrustAnnotations.Test.Bridge.doubleSucc]
 
 /-- info: added 1 old theorems -/
 #guard_msgs in

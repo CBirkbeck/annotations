@@ -53,6 +53,9 @@ read the same in both versions but rest on rewritten ones, and adds a goal for e
 syntax (name := bridgeRebuild) "bridge_rebuild " str : command
 /-- `bridge_complete NS`: adds the old copy of each theorem whose goal in `NS` is proved. -/
 syntax (name := bridgeComplete) "bridge_complete " ident : command
+/-- `bridge_equations NS using U₁ U₂`: for each bridge of a goal in `NS` or the `Uᵢ`, the equation it
+proves, as a theorem `NS.eq.c` that `simp` and `rw` can use. -/
+syntax (name := bridgeEquations) "bridge_equations " ident (" using" (ppSpace ident)+)? : command
 
 namespace TrustAnnotations.Bridge
 
@@ -398,8 +401,14 @@ meta def elabBridgeRebuild : CommandElab := fun stx => do
         copy := copy.insert n o
       catch e =>
         failed := failed.insert n s!"its old version does not check: {(← e.toMessageData.toString).take 200}"
-  -- the goals
-  for (g, oldHash) in goals do
+  -- the goals: the file's, and a helper goal for each definition and type rebuilt in between, which
+  -- the file's goals are proved from (lowest first: `order` in the payload)
+  let isPart (n : Name) : Bool := (env.find? n).any fun i => i matches .ctorInfo _ | .recInfo _
+  let helpers := order.filter fun n => !goalNames.contains n && !isThm n && !isPart n &&
+    (copy.get? n).any (ns.isPrefixOf ·)
+  let all : Array (Name × String × Bool) :=
+    helpers.map (·, "", true) ++ goals.map fun (g, h) => (g, h, false)
+  for (g, oldHash, helper) in all do
     let some info := (← getEnv).find? g | continue
     unless a.is g do
       logWarning m!"no goal for {g}: nothing it rests on has an old copy here"; continue
@@ -428,7 +437,8 @@ meta def elabBridgeRebuild : CommandElab := fun stx => do
     liftCoreM <| addDeclSync (.defnDecl (mkDefinitionValEx gname info.levelParams (.sort 0) value
       ReducibilityHints.abbrev .safe [gname]))
     let payload := Json.mkObj [("old", toString (ns ++ `OLD ++ g)), ("of", toString g),
-      ("oldHash", oldHash), ("relation", "eq"), ("from", fromJ)]
+      ("oldHash", oldHash), ("relation", "eq"), ("from", fromJ), ("helper", helper),
+      ("order", (order.idxOf? g).getD order.size)]
     liftCoreM <| addEntry { attr := `bridge_goal, decl := gname, payload := payload.compress } gname
   let rebuilt := order.filter fun n => copy.contains n && !used.contains n
   let blocked := order.filter fun n => failed.contains n && !(goalNames.contains n && isThm n)
@@ -460,6 +470,35 @@ meta def elabBridgeComplete : CommandElab := fun stx => do
   logInfo m!"added {added} old theorems"
 
 attribute [command_elab bridgeComplete] elabBridgeComplete
+
+meta def elabBridgeEquations : CommandElab := fun stx => do
+  let ns := stx[1].getId
+  let uses := if stx[2].isNone then #[] else stx[2][1].getArgs.map (·.getId)
+  let spaces := (uses.push ns).map (· ++ `goal)
+  let env ← getEnv
+  let es := entries env
+  let ofOf : NameMap Name := es.foldl (init := {}) fun m e =>
+    if e.attr == `bridge_goal then
+      match (Json.parse e.payload).toOption.bind fun p => (p.getObjValAs? String "of").toOption with
+      | some of => m.insert e.decl of.toName
+      | none => m
+    else m
+  let mut added : Nat := 0
+  for b in es.filter (·.attr == `bridge) do
+    let some g := (Json.parse b.payload).toOption.bind fun p => (p.getObjValAs? String "goal").toOption
+      | continue
+    let g := g.toName
+    unless spaces.any (·.isPrefixOf g) do continue
+    let some of := ofOf.get? g | continue
+    let name := ns ++ `eq ++ of
+    if (← getEnv).contains name then continue
+    let some (.defnInfo gv) := env.find? g | continue
+    let us := gv.levelParams.map Level.param
+    liftCoreM <| addDeclSync (.thmDecl ⟨⟨name, gv.levelParams, gv.value⟩, .const b.decl us, [name]⟩)
+    added := added + 1
+  logInfo m!"added {added} equations"
+
+attribute [command_elab bridgeEquations] elabBridgeEquations
 
 /-! ## `@[bridge]` and `@[bridge_refuted]` -/
 

@@ -29,6 +29,10 @@
   {
    "name": "TrustAnnotations.Test.Bridge.DoubleBig",
    "oldHash": "5555555555555555"
+  },
+  {
+   "name": "TrustAnnotations.Test.Bridge.useDS",
+   "oldHash": "6666666666666666"
   }
  ]
 }
