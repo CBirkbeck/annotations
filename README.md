@@ -101,26 +101,10 @@ goal `<ns>.goal.c : Prop`, `∀ args, OLD.c args = c args` for a definition and 
 statements for a theorem, recorded as a `bridge_goal` annotation with the old meaning hash. A tool
 compares that hash with the `OLD` copy's in the dataset: equal hashes mean the copy is the old
 version. `@[bridge]` and `@[bridge_refuted]` check that the theorem's type is the goal, or its
-negation.
-
-`bridge_rebuild "file.json"` states goals for declarations written the same in both versions but
-resting on rewritten ones (a review's subject, stale underneath). Their old versions need no old
-source: each is its current term with every changed constant replaced by its old copy, from the
-namespaces the file `uses` (filled by `bridge_import`) or rebuilt the same way in between, as
-`<ns>.OLD.c`; an inductive type is rebuilt with its constructors' types substituted (not a mutual or
-nested one). The file gives each goal's old meaning hash (a record's), and the hash check is the same.
-A theorem's goal equates its two statements; once a bridge proves it, `bridge_complete <ns>` adds its
-old copy, proved from the bridge and the current theorem, and `bridge_rebuild` run again rebuilds what
-rests on it. Each definition and type rebuilt in between gets a helper goal (`helper`, no old hash,
-and its `order`, lowest first), from which the file's goals are proved. `bridge_equations <ns> using
-<U>…` turns each bridge of a goal in those namespaces into the equation it proves, `<ns>.eq.c`, for
-`simp` and `rw`.
-
-```json
-{"spec": "ltb-bridge-rebuild/1", "namespace": "LMLBridges.From125467c",
- "uses": ["MathlibBridges.Fromfc4f59e"], "from": {"library": "…", "commit": "…", "toolchain": "…"},
- "goals": [{"name": "ProbabilityTheory.IsEVar", "oldHash": "a6391fe4d4adb66d"}]}
-```
+negation. The path of the cone file is relative to the module's package root, so a bridges module
+builds as a dependency too. The declarations above the goals need no goals of their own: in an
+environment with them and the bridges, trust-extract's `bridge.restored` facet gives each its meaning
+hash with the proved goals' declarations keeping their old hashes.
 
 ## Payloads
 
