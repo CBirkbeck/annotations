@@ -11,7 +11,9 @@ meta import TrustAnnotations
 `bridge-cone.json` holds, by hand, the old version of `double` below: `fun n => n + n`, where the
 current one is `2 * n`. `bridge_import` rebuilds it as `From0.OLD.…double`, with a goal
 `From0.goal.…double`; a theorem proving the goal is a bridge, and the attributes refuse a theorem
-that does not state it.
+that does not state it. `bridge-cone-signature.json` holds an old `triple` of one argument, `fun n => n`,
+where the current one takes two: no goal can state them equal, so `bridge_import` states none, says so,
+and still rebuilds the old version.
 -/
 
 open Lean
@@ -56,5 +58,19 @@ error: `@[bridge_refuted]` belongs on a theorem whose type is the negation of a 
 -/
 #guard_msgs in
 @[bridge_refuted] theorem notARefutation : ¬ (double 1 = 3) := by decide
+
+def triple (a n : Nat) : Nat := a * n
+
+/-- warning: no goal for TrustAnnotations.Test.Bridge.triple: its old and new versions have different types -/
+#guard_msgs in
+bridge_import "TrustAnnotations/Test/bridge-cone-signature.json"
+
+/-- info: old copy true, goal false -/
+#guard_msgs in
+#eval show MetaM _ from do
+  let env ← getEnv
+  let old := env.contains `TrustAnnotations.Test.Bridge.From1.OLD.TrustAnnotations.Test.Bridge.triple
+  let goal := env.contains `TrustAnnotations.Test.Bridge.From1.goal.TrustAnnotations.Test.Bridge.triple
+  logInfo m!"old copy {old}, goal {goal}"
 
 end TrustAnnotations.Test.Bridge

@@ -204,7 +204,11 @@ meta def elabBridgeImport : CommandElab := fun stx => do
     let gname := ns ++ `goal ++ c.name
     let some info := (← getEnv).find? c.name
       | logWarning m!"no goal for {c.name}: it is not in this version"; continue
-    let value ← liftTermElabM (goalValue old c)
+    -- An old and a new version of different types (arguments added, removed, reordered or retyped, other
+    -- universe parameters): no goal can state them equal. That goal is left out, the others are still stated.
+    let value? ← tryCatch (some <$> liftTermElabM (goalValue old c)) fun _ => pure none
+    let some value := value?
+      | logWarning m!"no goal for {c.name}: its old and new versions have different types"; continue
     liftCoreM <| addDecl (.defnDecl (mkDefinitionValEx gname info.levelParams (.sort 0) value
       ReducibilityHints.abbrev .safe [gname]))
     let payload := Json.mkObj [("old", toString (old c.name)), ("of", toString c.name),

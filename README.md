@@ -100,8 +100,9 @@ old version. Each is added through the kernel as `<ns>.OLD.c`; each declaration 
 goal `<ns>.goal.c : Prop`, `∀ args, OLD.c args = c args` for a definition and the equality of the two
 statements for a theorem, recorded as a `bridge_goal` annotation with the old meaning hash. A tool
 compares that hash with the `OLD` copy's in the dataset: equal hashes mean the copy is the old
-version. `@[bridge]` and `@[bridge_refuted]` check that the theorem's type is the goal, or its
-negation. The path of the cone file is relative to the module's package root, so a bridges module
+version. A declaration whose old and new versions have different types (its arguments changed) gets
+no goal, with a warning, as does one that is not in this version; the cone's other goals are stated.
+`@[bridge]` and `@[bridge_refuted]` check that the theorem's type is the goal, or its negation. The path of the cone file is relative to the module's package root, so a bridges module
 builds as a dependency too. The declarations above the goals need no goals of their own: in an
 environment with them and the bridges, trust-extract's `bridge.restored` facet gives each its meaning
 hash with the proved goals' declarations keeping their old hashes.
