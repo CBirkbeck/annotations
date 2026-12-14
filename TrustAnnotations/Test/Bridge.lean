@@ -61,7 +61,11 @@ error: `@[bridge_refuted]` belongs on a theorem whose type is the negation of a 
 
 def triple (a n : Nat) : Nat := a * n
 
-/-- warning: no goal for TrustAnnotations.Test.Bridge.triple: its old and new versions have different types -/
+/--
+warning: no goal for TrustAnnotations.Test.Bridge.triple: its old and new versions have different types:
+  function expected
+    From1.OLD.TrustAnnotations.Test.Bridge.triple a n
+-/
 #guard_msgs in
 bridge_import "TrustAnnotations/Test/bridge-cone-signature.json"
 
